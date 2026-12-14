@@ -1,0 +1,71 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar — every pre-token protocol, ranked and accounted for</title>
+<link rel="stylesheet" href="app.css"></head><body>
+<header class="topbar"><div class="topbar-in"><span class="ring" aria-hidden="true"></span><div>
+<h1>Token Launch Radar</h1>
+<p class="tagline">Pre-token protocols ranked by launch value — and what to do about each. <kbd>Ctrl K</kbd> jumps anywhere.</p>
+<p class="snapshot-line" id="snapshotLine"></p></div></div></header>
+<main class="wrap">
+<section class="kpi-row" id="kpiRow" aria-label="Evidence summary"></section>
+<p class="formula-line" id="formulaLine"></p>
+<section class="panel accounting" aria-label="Protocol accounting">
+<div class="accounting-main"><h2>Protocol accounting · every protocol accounted for</h2>
+<p class="accounting-total" id="accountingTotal"></p>
+<div class="lane-bar" id="laneBar" role="img" aria-label="Stacked bar of protocol lanes"></div>
+<ul class="lane-legend" id="laneLegend"></ul></div>
+<div class="accounting-side"><div class="note note-red" id="neverRanked"></div>
+<div class="note note-amber" id="coverageNote"></div></div></section>
+<p class="self-check" id="selfCheck" aria-live="polite"></p>
+<section class="evidence-row" aria-label="Out-of-sample evidence">
+<article class="panel evidence" id="evValue"></article>
+<article class="panel evidence" id="evOdds"></article>
+<article class="panel evidence" id="evRange"></article></section>
+<nav class="board-controls" aria-label="Board controls">
+<div class="lane-tabs" role="tablist">
+<button class="lane-tab active" data-lane="ranked" role="tab">Board</button>
+<button class="lane-tab" data-lane="watchlist" role="tab">Watchlist</button>
+<button class="lane-tab" data-lane="trading" role="tab">Live tokens · priced comps</button>
+<button class="lane-tab" data-lane="products" role="tab">Set aside · products</button></div>
+<div class="filter-row"><div class="verdict-chips" id="verdictChips" role="group" aria-label="Verdict filter"></div>
+<label class="filter-field">Search<input id="searchBox" type="search" placeholder="name, category, chain…" autocomplete="off"></label>
+<label class="filter-field">Category<select id="categoryFilter"><option value="">All categories</option></select></label>
+<label class="filter-field">Chain<select id="chainFilter"><option value="">All chains</option></select></label>
+<button id="compactToggle" aria-pressed="false">Compact</button></div>
+<div class="filter-row"><button id="compareOpen">Compare (0)</button>
+<button id="filtersReset">Reset</button></div>
+<p class="row-count" id="rowCount"></p></nav>
+<div class="board-scroll"><table id="boardTable"><thead><tr>
+<th data-sort="rank" class="sortable"># · range</th><th data-sort="name" class="sortable">Protocol</th>
+<th data-sort="tvl" class="sortable num">TVL</th><th data-sort="change" class="sortable num">7d</th>
+<th data-sort="age" class="sortable num">No-token age</th><th data-sort="odds" class="sortable">Token odds</th>
+<th data-sort="implied" class="sortable num">If it launches</th>
+<th data-sort="expected" class="sortable num">Expected · P25–P75</th>
+<th data-sort="perHour" class="sortable num">Verdict · net</th><th class="num">Net/hour</th>
+<th><span class="sr-only">Compare</span></th></tr></thead><tbody id="boardRows"></tbody></table>
+<div id="registerList" class="register" hidden></div></div>
+<section class="panel side-panel" id="farmSpotlight"></section>
+<section class="panel side-panel" id="sandbox"><h2>Sandbox — implied, recomputed live</h2>
+<p class="panel-note" id="sandboxNote"></p><div class="sandbox-grid"><div class="sandbox-inputs">
+<label>TVL <span id="sbTvlValue"></span><input type="range" id="sbTvl" min="150" max="210" value="185"></label>
+<label>7-day growth <span id="sbGrowthValue"></span><input type="range" id="sbGrowth" min="-30" max="30" value="0"></label>
+<label>Tokenless age <span id="sbAgeValue"></span><input type="range" id="sbAge" min="0" max="60" value="20"></label>
+<label>Category factor <span id="sbCategoryValue"></span><input type="range" id="sbCategory" min="50" max="200" value="100"></label>
+</div><div class="sandbox-output" id="sandboxOutput" aria-live="polite"></div></div>
+<div class="sandbox-actions"><label class="odds-weight">Peer-odds weight <span id="oddsWeightValue"></span>
+<input type="range" id="oddsWeight" min="0" max="100" value="100"></label>
+<button id="refitButton">Refit median curve in browser</button>
+<button id="modelReset">Reset to fitted model</button></div>
+<p class="refit-line" id="refitLine"></p></section>
+<footer><p>Implied value is this radar's claim, not a prediction. “Records no token” is a record, not proof. Sealed snapshot; no network.</p></footer></main>
+<aside id="detailDrawer" class="drawer" hidden aria-label="Protocol detail">
+<button id="drawerClose" class="close-button" aria-label="Close detail">×</button>
+<div id="drawerContent"></div></aside><div id="scrim" class="scrim" hidden></div>
+<div id="commandPalette" class="palette" hidden role="dialog" aria-label="Command palette">
+<input id="paletteInput" type="text" placeholder="Jump to a protocol, lane or action…" aria-label="Command palette" autocomplete="off">
+<div id="paletteList"></div></div>
+<div id="compareDialog" class="dialog" hidden role="dialog" aria-label="Compare protocols">
+<div class="dialog-head"><h2>Compare protocols</h2>
+<button id="compareClose" class="close-button" aria-label="Close compare">×</button></div>
+<div id="compareContent" class="compare-grid"></div></div>
+<script src="data.js"></script><script src="app.js"></script></body></html>
