@@ -911,96 +911,112 @@ export function buildModel(snapshot: Snapshot): ModelResult {
 }
 
 // ---------------------------------------------------------------------------
-// Farm plans. Every figure derives from the protocol's own record by
-// the functions below — the dashboard carries the same functions, so
-// the plan on the page is the plan in the data. Two stated assumptions
-// drive the economics, printed on the model panel: a launch sends
-// FARMER_SHARE of implied value to early farmers, split across an
-// estimated wallet count that grows with TVL; capital is charged at
-// OPPORTUNITY_RATE a year for the hold.
+// Farm economics. Nothing here is typed in per protocol: each plan
+// figure is computed from that protocol's own record, and the page
+// runs the same arithmetic, so the plan a reader sees is the plan in
+// board.json. The model panel prints the two assumptions behind it —
+// early farmers split FARMER_SHARE of implied value across a wallet
+// count that scales with TVL, and parked capital pays
+// OPPORTUNITY_RATE a year for however long it is held.
 // ---------------------------------------------------------------------------
 
 export const FARMER_SHARE = 0.06;
 export const OPPORTUNITY_RATE = 0.08;
 
+// Capital ladder as data: [TVL floor, wallet tier], largest first.
+// The first floor a protocol clears sets its tier; anything under
+// the smallest floor still farms at the entry tier.
+const CAPITAL_LADDER: ReadonlyArray<readonly [number, number]> = [
+  [500_000_000, 25_000], [200_000_000, 15_000], [100_000_000, 10_000],
+  [50_000_000, 6_000], [20_000_000, 3_500], [10_000_000, 2_000],
+];
+
 export function capitalTierUsd(tvlUsd: number): number {
-  if (tvlUsd >= 500_000_000) return 25_000;
-  if (tvlUsd >= 200_000_000) return 15_000;
-  if (tvlUsd >= 100_000_000) return 10_000;
-  if (tvlUsd >= 50_000_000) return 6_000;
-  if (tvlUsd >= 20_000_000) return 3_500;
-  if (tvlUsd >= 10_000_000) return 2_000;
+  for (const [floor, tier] of CAPITAL_LADDER) {
+    if (tvlUsd >= floor) return tier;
+  }
   return 1_000;
 }
 
 export function holdDaysFor(ageYears: number | null): number {
-  return clamp(Math.round(60 + 20 * (ageYears ?? 1)), 45, 180);
+  const yearsTokenless = ageYears ?? 1;
+  const planned = Math.round(60 + 20 * yearsTokenless);
+  return clamp(planned, 45, 180);
 }
 
 export function competingWallets(tvlUsd: number): number {
-  return clamp(Math.round(tvlUsd / 180_000), 60, 30_000);
+  const estimated = Math.round(tvlUsd / 180_000);
+  return clamp(estimated, 60, 30_000);
 }
 
+// Per-category action surcharge on top of the base fee; categories
+// absent from the table pay the default.
+const ACTION_FEE_USD = new Map<string, number>([
+  ['Dexs', 22], ['Derivatives', 22], ['Bridge', 16], ['Canonical Bridge', 16],
+]);
+
 export function feesUsd(chainCount: number, category: string | null): number {
-  const action = category === 'Dexs' || category === 'Derivatives'
-    ? 22
-    : category === 'Bridge' || category === 'Canonical Bridge'
-      ? 16
-      : 10;
-  return 18 + 9 * Math.min(chainCount, 5) + action;
+  const action = (category === null ? undefined : ACTION_FEE_USD.get(category)) ?? 10;
+  const chainsCharged = Math.min(chainCount, 5);
+  return 18 + 9 * chainsCharged + action;
 }
 
 export function workHours(chainCount: number, holdDays: number): number {
-  return Math.round((3 + 0.8 * Math.min(chainCount, 6) + holdDays / 30) * 10) / 10;
+  const chainPart = 0.8 * Math.min(chainCount, 6);
+  const holdPart = holdDays / 30;
+  return Math.round((3 + chainPart + holdPart) * 10) / 10;
 }
 
+// One playbook per category family: the core weekly action, then the
+// second surface that keeps the wallet from reading as a tourist.
+// Aliased categories share a single entry in the table below.
+interface Playbook {
+  core: string;
+  second: string;
+}
+
+const BRIDGE_PLAY: Playbook = {
+  core: 'route transfers through this bridge both directions weekly instead of a faster rival',
+  second: 'use landed funds in the destination product, so both ends see the wallet',
+};
+const STAKING_PLAY: Playbook = {
+  core: 'stake through the protocol and hold the receipt token in the same wallet all window',
+  second: 're-deposit the receipt into the protocol\'s own vaults where offered',
+};
+const YIELD_PLAY: Playbook = {
+  core: 'deposit into the flagship vault and let it compound untouched all window',
+  second: 'split a minority share into a second vault, for breadth as well as size',
+};
+const DEFAULT_PLAY: Playbook = {
+  core: 'use the core product weekly with the funded wallet — deposits, positions or transactions it can attribute',
+  second: 'add a second surface (another market, chain or product line) in month two',
+};
+
+const PLAYBOOK_BY_CATEGORY = new Map<string, Playbook>([
+  ['Dexs', {
+    core: 'swap through the exchange weekly at the capital tier, so volume and fees accrue to one wallet',
+    second: 'provide liquidity to the busiest pair, left working between rebalances',
+  }],
+  ['Lending', {
+    core: 'supply capital as collateral and run a conservative borrow loop, health factor above 1.6',
+    second: 'rotate part of the supply through other markets monthly — not one deposit',
+  }],
+  ['Bridge', BRIDGE_PLAY], ['Canonical Bridge', BRIDGE_PLAY],
+  ['Derivatives', {
+    core: 'trade perpetuals with the capital as margin — small size, steady cadence',
+    second: 'keep a position or resting orders live between sessions, like a regular',
+  }],
+  ['Liquid Staking', STAKING_PLAY], ['Liquid Restaking', STAKING_PLAY],
+  ['Restaking', STAKING_PLAY], ['Yield', YIELD_PLAY], ['Yield Aggregator', YIELD_PLAY],
+  ['Payments', {
+    core: 'route real payments through the protocol weekly, however small, from the funded wallet',
+    second: 'keep a working balance between payments, like a user not a passer-by',
+  }],
+]);
+
 export function categoryPlaybook(category: string | null): { core: string; second: string } {
-  switch (category) {
-    case 'Dexs':
-      return {
-        core: 'swap through the exchange weekly at the capital tier, so volume and fees accrue to one wallet',
-        second: 'provide liquidity to the busiest pair, left working between rebalances',
-      };
-    case 'Lending':
-      return {
-        core: 'supply capital as collateral and run a conservative borrow loop, health factor above 1.6',
-        second: 'rotate part of the supply through other markets monthly — not one deposit',
-      };
-    case 'Bridge':
-    case 'Canonical Bridge':
-      return {
-        core: 'route transfers through this bridge both directions weekly instead of a faster rival',
-        second: 'use landed funds in the destination product, so both ends see the wallet',
-      };
-    case 'Derivatives':
-      return {
-        core: 'trade perpetuals with the capital as margin — small size, steady cadence',
-        second: 'keep a position or resting orders live between sessions, like a regular',
-      };
-    case 'Liquid Staking':
-    case 'Liquid Restaking':
-    case 'Restaking':
-      return {
-        core: 'stake through the protocol and hold the receipt token in the same wallet all window',
-        second: 're-deposit the receipt into the protocol\'s own vaults where offered',
-      };
-    case 'Yield':
-    case 'Yield Aggregator':
-      return {
-        core: 'deposit into the flagship vault and let it compound untouched all window',
-        second: 'split a minority share into a second vault, for breadth as well as size',
-      };
-    case 'Payments':
-      return {
-        core: 'route real payments through the protocol weekly, however small, from the funded wallet',
-        second: 'keep a working balance between payments, like a user not a passer-by',
-      };
-    default:
-      return {
-        core: 'use the core product weekly with the funded wallet — deposits, positions or transactions it can attribute',
-        second: 'add a second surface (another market, chain or product line) in month two',
-      };
-  }
+  const play = (category === null ? undefined : PLAYBOOK_BY_CATEGORY.get(category)) ?? DEFAULT_PLAY;
+  return { core: play.core, second: play.second };
 }
 
 export interface FarmEconomics {
@@ -1017,31 +1033,27 @@ export interface FarmEconomics {
   decision: string;
 }
 
-// The verdict is a decision, not a label — the lowest band says
-// plainly that farming loses money here and watching is the move.
+// Verdict bands, best first: [net $/hour floor, verdict, decision].
+// A verdict is a decision, not a label — under the lowest floor the
+// honest move is to watch, and the text says so outright.
+const VERDICT_BANDS: ReadonlyArray<readonly [number, string, string]> = [
+  [25, 'Farm first',
+    'Decision: farm this first — expected reward clears fees and the capital charge by the widest margin on the board.'],
+  [8, 'Worth farming',
+    'Decision: farm it — expected reward covers fees and the capital charge with room to spare.'],
+  [2, 'Marginal',
+    'Decision: farm only with idle capital — the margin over cost is thin and vanishes if fees rise.'],
+];
+const WATCH_ONLY: readonly [string, string] = [
+  'Watch only',
+  'Decision: do NOT farm — expected reward does not cover fees plus the capital charge. Watch for a launch announcement; spend no capital here.',
+];
+
 export function verdictFor(perHour: number): { verdict: string; decision: string } {
-  if (perHour >= 25) {
-    return {
-      verdict: 'Farm first',
-      decision: 'Decision: farm this first — expected reward clears fees and the capital charge by the widest margin on the board.',
-    };
+  for (const [floor, verdict, decision] of VERDICT_BANDS) {
+    if (perHour >= floor) return { verdict, decision };
   }
-  if (perHour >= 8) {
-    return {
-      verdict: 'Worth farming',
-      decision: 'Decision: farm it — expected reward covers fees and the capital charge with room to spare.',
-    };
-  }
-  if (perHour >= 2) {
-    return {
-      verdict: 'Marginal',
-      decision: 'Decision: farm only with idle capital — the margin over cost is thin and vanishes if fees rise.',
-    };
-  }
-  return {
-    verdict: 'Watch only',
-    decision: 'Decision: do NOT farm — expected reward does not cover fees plus the capital charge. Watch for a launch announcement; spend no capital here.',
-  };
+  return { verdict: WATCH_ONLY[0], decision: WATCH_ONLY[1] };
 }
 
 export function planEconomics(row: BoardRow, capitalOverride?: number, holdOverride?: number): FarmEconomics {
@@ -1050,26 +1062,40 @@ export function planEconomics(row: BoardRow, capitalOverride?: number, holdOverr
   const fees = feesUsd(row.chains.length, row.category);
   const hours = workHours(row.chains.length, holdDays);
   const wallets = competingWallets(row.tvlUsd);
-  const expectedReward = (row.working.impliedUsd * row.odds * FARMER_SHARE) / wallets;
+  // Farmer pool first (implied value, discounted by launch odds, cut
+  // to the farmer share), then split across the competing wallets.
+  const farmerPool = row.working.impliedUsd * row.odds * FARMER_SHARE;
+  const expectedReward = farmerPool / wallets;
   const opportunityCost = capital * OPPORTUNITY_RATE * (holdDays / 365);
   const net = expectedReward - fees - opportunityCost;
   const perHour = net / hours;
   const { verdict, decision } = verdictFor(perHour);
-  return { capital, fees, hours, holdDays, wallets, expectedReward, opportunityCost, net, perHour, verdict, decision };
+  return {
+    capital, fees, hours, holdDays, wallets, expectedReward,
+    opportunityCost, net, perHour, verdict, decision,
+  };
 }
 
 export const MATRIX_CAPITALS = [1_000, 3_500, 10_000, 25_000];
 export const MATRIX_HOLDS = [45, 90, 180];
 
-// Net $/hour across capital tiers (rows) and hold horizons (columns).
+// Net $/hour across capital tiers (rows) and hold horizons (columns),
+// each cell a full plan re-priced at that capital and hold.
 export function farmMatrix(row: BoardRow): number[][] {
-  return MATRIX_CAPITALS.map((cap) =>
-    MATRIX_HOLDS.map((hold) => Math.round(planEconomics(row, cap, hold).perHour * 100) / 100),
-  );
+  const grid: number[][] = [];
+  for (const cap of MATRIX_CAPITALS) {
+    const line: number[] = [];
+    for (const hold of MATRIX_HOLDS) {
+      line.push(Math.round(planEconomics(row, cap, hold).perHour * 100) / 100);
+    }
+    grid.push(line);
+  }
+  return grid;
 }
 
 function usd(n: number): string {
-  return `$${Math.round(n).toLocaleString('en-US')}`;
+  const rounded = Math.round(n);
+  return `$${rounded.toLocaleString('en-US')}`;
 }
 
 // Ten steps per protocol, each with its cost and its time. The
@@ -1080,16 +1106,18 @@ export function farmSteps(row: BoardRow, eco: FarmEconomics): string[] {
   const ageText = row.ageYears !== null
     ? `${row.ageYears.toFixed(1)} years with no token recorded`
     : 'no token recorded';
-  return [
-    `Fund one wallet with ${usd(eco.capital)} and bridge it to ${chainText}. Budget ${usd(eco.fees)} total for gas and fees across the plan; every later step draws on it.`,
-    `Open the core position in week 1: ${play.core}. ${row.name} has run ${ageText} on ${usd(row.tvlUsd)} of TVL, so starting now still reads as early, not late.`,
-    'Weekly rhythm from week 2: one 15-minute session on the same weekday, repeating the core action. Log date, action and size in one note — a rhythm, not a burst.',
-    `Second surface from week 3: ${play.second}. Keep both in the same wallet, so the record is one farmer, not two tourists.`,
-    `Deepen in month 2: build toward the full ${usd(eco.capital)} tier if month one is clean; try one more market or chain (${chainText}) rather than a second wallet.`,
-    'Join any points, loyalty or governance programme and complete its first tier; vote with the position wallet — early-user lists usually come from programmes like these.',
-    'Monthly risk check (15 min): scan announcements for snapshot dates, lockup changes, migrations. If a launch date appears, be positioned before it; if terms turn, wind down early.',
-    `Hold ${eco.holdDays} days at ~${eco.hours} hours total work. Weekly sessions rebalance or renew positions before they lapse; nothing moves to a fresh wallet mid-window.`,
-    'Audit eligibility monthly: dated screenshots, session log current, wallet checked against every published criterion before assuming the record counts.',
-    `Verdict — ${eco.verdict}. ${eco.decision} Expected reward ${usd(eco.expectedReward)} at the model's odds against ${usd(eco.fees + eco.opportunityCost)} of fees and capital cost: net ${usd(eco.net)}, about ${usd(eco.perHour)} per hour. Claim or exit when launch terms publish; if nothing is announced by day ${eco.holdDays}, wind the position down instead of extending it.`,
-  ];
+  const capitalText = usd(eco.capital);
+  const feesText = usd(eco.fees);
+  const steps: string[] = [];
+  steps.push(`Fund one wallet with ${capitalText} and bridge it to ${chainText}. Budget ${feesText} total for gas and fees across the plan; every later step draws on it.`);
+  steps.push(`Open the core position in week 1: ${play.core}. ${row.name} has run ${ageText} on ${usd(row.tvlUsd)} of TVL, so starting now still reads as early, not late.`);
+  steps.push('Weekly rhythm from week 2: one 15-minute session on the same weekday, repeating the core action. Log date, action and size in one note — a rhythm, not a burst.');
+  steps.push(`Second surface from week 3: ${play.second}. Keep both in the same wallet, so the record is one farmer, not two tourists.`);
+  steps.push(`Deepen in month 2: build toward the full ${capitalText} tier if month one is clean; try one more market or chain (${chainText}) rather than a second wallet.`);
+  steps.push('Join any points, loyalty or governance programme and complete its first tier; vote with the position wallet — early-user lists usually come from programmes like these.');
+  steps.push('Monthly risk check (15 min): scan announcements for snapshot dates, lockup changes, migrations. If a launch date appears, be positioned before it; if terms turn, wind down early.');
+  steps.push(`Hold ${eco.holdDays} days at ~${eco.hours} hours total work. Weekly sessions rebalance or renew positions before they lapse; nothing moves to a fresh wallet mid-window.`);
+  steps.push('Audit eligibility monthly: dated screenshots, session log current, wallet checked against every published criterion before assuming the record counts.');
+  steps.push(`Verdict — ${eco.verdict}. ${eco.decision} Expected reward ${usd(eco.expectedReward)} at the model's odds against ${usd(eco.fees + eco.opportunityCost)} of fees and capital cost: net ${usd(eco.net)}, about ${usd(eco.perHour)} per hour. Claim or exit when launch terms publish; if nothing is announced by day ${eco.holdDays}, wind the position down instead of extending it.`);
+  return steps;
 }
